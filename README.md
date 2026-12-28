@@ -135,8 +135,8 @@ Example:
 ### Setup
 
 ```bash
-git clone <this repo>
-cd pricepredictor
+git clone https://github.com/ebaigeslen/price-predictor.git
+cd price-predictor
 uv sync                              # installs everything, including JupyterLab
 cp .env.example .env                 # then fill in HF_TOKEN (only needed to publish)
 ```
