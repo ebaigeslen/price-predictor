@@ -1,0 +1,31 @@
+[project]
+name = "pricepredictor"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "datasets>=5.2.0",
+    "huggingface-hub>=2.8.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.5",
+    "requests>=2.34.2",
+    "tqdm>=4.70.2",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.17,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+    "ipywidgets>=8.1.9",
+    "jupyterlab>=4.7.0",
+]
+
+[tool.uv.build-backend]
+module-name = ["app", "data_curation"]
