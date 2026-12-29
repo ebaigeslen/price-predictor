@@ -26,6 +26,7 @@ and publishes it to the Hugging Face Hub.
 8. [Publish to Hugging Face](#8-publish-to-hugging-face)
 9. [Project layout](#9-project-layout)
 10. [Source data, license and citation](#10-source-data-license-and-citation)
+11. [Pre-processing: structured summaries](#11-pre-processing-structured-summaries)
 
 ---
 
@@ -283,6 +284,8 @@ publish()                        # or publish(private=False)
 This pushes the `full` and `lite` configs as parquet and uploads the dataset card
 (`src/data_curation/dataset_card.md`, with statistics filled in from the data).
 Running it again replaces the previous version; the Hub keeps the history.
+The upload itself is the shared `hub.publish_datasets` (`src/hub/`), which the pre-processing step also uses
+(see [section 11](#11-pre-processing-structured-summaries)).
 
 To update only the dataset card (after editing `dataset_card.md`), without re-uploading the data:
 
@@ -299,8 +302,21 @@ pricepredictor/
 ├── pyproject.toml, uv.lock    # dependencies (uv)
 └── src/
     ├── app/
-    │   ├── main.ipynb         # run the pipeline, charts, publish
+    │   ├── main.ipynb         # runs the pipelines and publishes (no step-by-step calls)
     │   └── charts.py          # price / category / split charts
+    ├── hub/
+    │   └── publish.py         # shared Hugging Face upload: publish_datasets, publish_card
+    ├── data_preprocess/
+    │   ├── config.py          # every constant (LLM, prompt, field limits, lite sizes, Hub repo)
+    │   ├── pipeline.py        # run_pipeline, load_splits
+    │   ├── batch.py           # load curated, batch files, OpenAI Batch API
+    │   ├── clean.py           # parse + clean the LLM answers
+    │   ├── validate.py        # record format + split checks
+    │   ├── publish.py         # push to the Hub
+    │   ├── reference.py       # ready-made ed-donner/items_* in the same format
+    │   ├── dataset_card.md    # Hub README template
+    │   ├── batch/             # LLM inputs / outputs (git-ignored)
+    │   └── output/            # final splits (git-ignored)
     └── data_curation/
         ├── config.py          # every constant
         ├── pipeline.py        # run_pipeline, load_splits
@@ -330,3 +346,61 @@ data is subject to that dataset's terms; this repository only filters, cleans an
   year    = {2024}
 }
 ```
+
+---
+
+## 11. Pre-processing: structured summaries
+
+`src/data_preprocess/` rewrites every curated product into a short, fixed-format summary with an LLM,
+which is what the price model trains on:
+
+```
+Title: Rewritten short precise title
+Category: Electronics
+Brand: Brand name
+Description: 1 sentence description
+Details: 1 sentence on features
+```
+
+| Step | Our pipeline (`src/data_preprocess/`) | Ready-made alternative |
+|---|---|---|
+| input | `batch/input/batch_*.jsonl`: our 40,000 curated products, 1,000 per file | not included |
+| LLM | `batch_run()`: OpenAI Batch API (`gpt-4o-mini`), one batch at a time | already done |
+| output | `batch/output/batch_*.jsonl`: raw LLM answers | `summary` column of [`ed-donner/items_full`](https://huggingface.co/datasets/ed-donner/items_full) (820,000) / [`items_lite`](https://huggingface.co/datasets/ed-donner/items_lite) (22,000) |
+| clean | `clean()` -> `batch/clean/<split>.jsonl` | `Item.from_hub(dataset)` / `load_reference(dataset)` |
+| check | `validate()` | `validate_records(...)` |
+
+Both sides end with the same columns (`title, category, brand, description, details, text, price`) and pass
+the same validation, so a model can train on either. The `ed-donner/items_*` datasets contain only the
+**output** (their source text columns are empty), so they cannot be re-run through our batch step; to
+reproduce the whole chain from raw data, run our pipeline (needs `OPENAI_API_KEY` in `.env`; about 4 h).
+
+```python
+from data_preprocess.reference import Item
+
+train, val, test = Item.from_hub("ed-donner/items_lite")      # or "ed-donner/items_full"
+print(test[0].summary, test[0].price)
+```
+
+Run the whole chain with one call (from `src/app/main.ipynb`), then publish:
+
+```python
+from data_preprocess.pipeline import run_pipeline as run_preprocess
+from data_preprocess.publish import publish as publish_preprocessed
+
+preprocessed = run_preprocess()    # load curated -> batch files -> LLM batches -> clean -> validate -> lite -> save
+publish_preprocessed()             # full + lite configs and a dataset card -> <you>/amazon-price-predictor-preprocessed
+```
+
+- `run_preprocess(hf_config="lite")` works on the curated lite config; `source="local"` reads
+  `src/data_curation/output/` instead of the Hub.
+- Finished batches are kept, so a re-run only sends what is missing (none: no `OPENAI_API_KEY` needed).
+  Batch files that do not match the loaded products stop the run; `overwrite_batches=True` rebuilds them.
+- Validation fails the run if any record breaks the five-field format, a price is outside the curated range,
+  a summary appears in more than one split, or a split kept less than 95% of its curated products.
+- The final splits go to `src/data_preprocess/output/` (`train`, `validation`, `test`, `lite_*`).
+- **Already pre-processed?** `publish_preprocessed()` only reads the files in `src/data_preprocess/output/`;
+  it does not run the pipeline. Re-run the pipeline first only if you changed the cleaning / validation
+  rules or edited the output files (`publish` uploads them as they are, without validating).
+- Set `HF_PREPROCESSED_REPO=user/name` in `.env` to choose the repo. Both pipelines publish through the shared
+  `src/hub/` package (`hub.publish_datasets`).

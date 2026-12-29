@@ -19,3 +19,7 @@ src/data_curation/output/
 
 # Jupyter
 .ipynb_checkpoints/
+
+# Pre-processing batches (LLM inputs/outputs)
+src/data_preprocess/batch/
+src/data_preprocess/output/

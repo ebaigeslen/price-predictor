@@ -8,20 +8,19 @@ One dataset repo, two configs:
     "full" -> train / validation / test
     "lite" -> train / validation / test   (the lite_* files)
 plus a dataset card (README.md on the Hub) built from dataset_card.md with statistics from the data.
+The Hub upload itself is the shared hub.publish_datasets (also used by data_preprocess.publish).
 """
 
 import json
-import os
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
-import yaml
 
 from datasets import Dataset, DatasetDict, Features, Value
-from dotenv import load_dotenv
-from huggingface_hub import DatasetCard, HfApi
-from huggingface_hub.errors import HfHubHTTPError
+
+import hub
+from hub import PublishError  # noqa: F401  (re-exported: `from data_curation.publish import PublishError`)
 
 from . import config
 from .pipeline import load_splits
@@ -47,29 +46,6 @@ CARD_METADATA = {                                       # Hub metadata, merged i
     "size_categories": ["10K<n<100K"],
     "source_datasets": ["McAuley-Lab/Amazon-Reviews-2023"],
 }
-
-
-class PublishError(Exception):
-    """Publishing failed; the message says why and how to fix it."""
-
-
-def _token() -> str:
-    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-    token = os.getenv("HF_TOKEN", "").strip()
-    if not token:
-        raise PublishError("HF_TOKEN is missing: add HF_TOKEN=hf_... (a WRITE token from https://huggingface.co/settings/tokens) to .env")
-    return token
-
-
-def _repo_id(api: HfApi, token: str) -> str:
-    repo = os.getenv("HF_DATASET_REPO", "").strip()
-    if repo:
-        return repo
-    try:
-        username = api.whoami(token=token)["name"]
-    except HfHubHTTPError as exc:
-        raise PublishError(f"HF_TOKEN was rejected by Hugging Face ({exc}): check it in .env") from None
-    return f"{username}/{config.HF_DATASET_NAME}"
 
 
 def build_datasets(output_dir: Path = config.OUTPUT_DIR) -> dict[str, DatasetDict]:
@@ -115,55 +91,20 @@ def build_card_text(datasets: dict[str, DatasetDict], repo_id: str) -> str:
     )
 
 
-def _push_card(repo_id: str, token: str, datasets: dict[str, DatasetDict]) -> None:
-    """Keep the YAML that push_to_hub wrote (configs, features, sizes), add CARD_METADATA, replace the text."""
-    card = DatasetCard.load(repo_id, repo_type="dataset", token=token)
-    meta = card.data.to_dict()
-    meta.update(CARD_METADATA)
-    card = DatasetCard(f"---\n{_yaml(meta)}---\n\n{build_card_text(datasets, repo_id)}")
-    card.push_to_hub(repo_id, repo_type="dataset", token=token, commit_message="Update dataset card")
-
-
-def _yaml(meta: dict) -> str:
-    return yaml.safe_dump(meta, sort_keys=False, allow_unicode=True)
-
-
 def publish_card(output_dir: Path = config.OUTPUT_DIR) -> str:
     """Only (re)upload the dataset card, without pushing the data again. The data must already be on the Hub."""
-    token = _token()
-    repo_id = _repo_id(HfApi(), token)
-    _push_card(repo_id, token, build_datasets(output_dir))
-    print(f"✅ dataset card updated: https://huggingface.co/datasets/{repo_id}")
-    return f"https://huggingface.co/datasets/{repo_id}"
+    datasets = build_datasets(output_dir)
+    return hub.publish_card(config.HF_DATASET_NAME, "HF_DATASET_REPO",
+                            lambda repo_id: build_card_text(datasets, repo_id), CARD_METADATA)
 
 
 def publish(output_dir: Path = config.OUTPUT_DIR, private: bool = config.HF_PRIVATE) -> str:
     """Push the "full" and "lite" configs to the Hub; returns the dataset URL. Prints ✅ / ❌ per step."""
     try:
-        token = _token()
-        api = HfApi()
-        repo_id = _repo_id(api, token)
-        print(f"✅ token ok, publishing to {repo_id} ({'private' if private else 'public'})")
-
         datasets = build_datasets(output_dir)
-        for name, ds in datasets.items():
-            sizes = " / ".join(f"{len(ds[s]):,}" for s in ds)
-            print(f"   pushing {name} ({sizes}) ...", flush=True)
-            ds.push_to_hub(repo_id, config_name=name, set_default=(name == "full"), private=private, token=token,
-                           commit_message=f"Upload {name} splits")
-            print(f"✅ {name} pushed")
-        _push_card(repo_id, token, datasets)
-        print("✅ dataset card uploaded")
     except FileNotFoundError as exc:
         print(f"❌ {exc}")
         raise PublishError(str(exc)) from None
-    except PublishError as exc:
-        print(f"❌ {exc}")
-        raise
-    except HfHubHTTPError as exc:
-        print(f"❌ Hugging Face refused the upload: {exc}\n   (a READ-only token gives 403: create a WRITE token)")
-        raise PublishError(str(exc)) from None
-
-    url = f"https://huggingface.co/datasets/{repo_id}"
-    print(f"✅ done: {url}")
-    return url
+    return hub.publish_datasets(datasets, config.HF_DATASET_NAME, "HF_DATASET_REPO",
+                                lambda repo_id: build_card_text(datasets, repo_id), CARD_METADATA,
+                                private=private, default_config="full")
