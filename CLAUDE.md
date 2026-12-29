@@ -1,1 +1,0 @@
-building a price preditor piepeline using data from hugging face amazon reviews

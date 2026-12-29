@@ -14,7 +14,9 @@ dependencies = [
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.5",
     "requests>=2.34.2",
+    "scikit-learn>=1.10.0",
     "tqdm>=4.70.2",
+    "xgboost>=3.5.0",
 ]
 
 [build-system]
@@ -29,4 +31,4 @@ dev = [
 ]
 
 [tool.uv.build-backend]
-module-name = ["app", "data_curation", "data_preprocess", "hub"]
+module-name = ["app", "data_curation", "data_preprocess", "hub", "training"]

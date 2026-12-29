@@ -27,6 +27,7 @@ and publishes it to the Hugging Face Hub.
 9. [Project layout](#9-project-layout)
 10. [Source data, license and citation](#10-source-data-license-and-citation)
 11. [Pre-processing: structured summaries](#11-pre-processing-structured-summaries)
+12. [Training and evaluation](#12-training-and-evaluation)
 
 ---
 
@@ -305,7 +306,16 @@ pricepredictor/
     │   ├── main.ipynb         # runs the pipelines and publishes (no step-by-step calls)
     │   └── charts.py          # price / category / split charts
     ├── hub/
-    │   └── publish.py         # shared Hugging Face upload: publish_datasets, publish_card
+    │   ├── publish.py         # shared Hugging Face upload: publish_datasets, publish_card
+    │   └── evaluate.py        # shared evaluation: evaluate(predictor, test), compare(results)
+    ├── training/
+    │   ├── data.py            # load_items / load_test from data_preprocess/output/ (shared by every model)
+    │   └── linear_regression/ # family: bag of words + 3 regressors
+    │       ├── bag_of_words.py, config.py   # shared: text -> word counts, train / predict / save, show inputs
+    │       ├── linear_regression.py         # one script per algorithm: train, predict, save, evaluate
+    │       ├── random_forest.py
+    │       ├── xgboost_model.py
+    │       └── saved/                       # trained models (git-ignored)
     ├── data_preprocess/
     │   ├── config.py          # every constant (LLM, prompt, field limits, lite sizes, Hub repo)
     │   ├── pipeline.py        # run_pipeline, load_splits
@@ -404,3 +414,62 @@ publish_preprocessed()             # full + lite configs and a dataset card -> <
   rules or edited the output files (`publish` uploads them as they are, without validating).
 - Set `HF_PREPROCESSED_REPO=user/name` in `.env` to choose the repo. Both pipelines publish through the shared
   `src/hub/` package (`hub.publish_datasets`).
+
+---
+
+## 12. Training and evaluation
+
+The aim is to compare families of algorithms on the same pre-processed data and the same test items.
+Each family has its own folder under `src/training/`, with one script per algorithm:
+
+| Folder | Algorithms | Features |
+|---|---|---|
+| `training/linear_regression/` | Linear Regression, Random Forest, XGBoost (scikit-learn, xgboost) | bag of words of `text`: the 2,000 most common words and word pairs |
+| `training/neural_network/` | next | |
+
+Every trained model is a **predictor**: `model(item) -> price in dollars`. The shared evaluator in
+`src/hub/evaluate.py` scores any predictor the same way:
+
+```python
+from hub.evaluate import evaluate, compare
+
+metrics = evaluate(model, test)     # runs the model on each test item (without its price), plots
+                                    # predicted vs true price, title shows price error, RMSE and R²
+compare({"Linear Regression": m1, "Random Forest": m2, "XGBoost": m3})   # one table, best first
+```
+
+Points are green when the prediction is within $40 or 20% of the true price, orange within $80 or 40%, red
+otherwise; `hits` is the share of green points. The models train on `log(1 + price)` (prices range from
+$0.50 to $999), and predictions are turned back into dollars.
+
+**Train:** each algorithm is one script that trains, predicts and ends with the evaluation results:
+
+| Algorithm | Script | Run (from `src/`) |
+|---|---|---|
+| Linear Regression | `training/linear_regression/linear_regression.py` | `python -m training.linear_regression.linear_regression` |
+| Random Forest | `training/linear_regression/random_forest.py` | `python -m training.linear_regression.random_forest` |
+| XGBoost | `training/linear_regression/xgboost_model.py` | `python -m training.linear_regression.xgboost_model` |
+
+Each script prints the model input (`text`) and target (`price`), trains and saves the model
+(`saved/<name>.joblib`), shows what the bag of words sees and what the model learned (word weights or
+importances), prints input -> output examples, and **ends with the global evaluation** `evaluate(model, test)`.
+From a notebook, `run()` in a script does the same and returns the metrics. The three share only the data
+(`training/data.py`) and the bag of words (`bag_of_words.py`, `config.py`); each keeps its own settings
+(`PARAMS`) in its script.
+
+**Evaluate from main:** the last three cells of `src/app/main.ipynb` show each algorithm's evaluation graph
+separately, from its saved model. Each cell runs on its own:
+
+```python
+from hub.evaluate import evaluate
+from training.data import load_test
+from training.linear_regression import random_forest          # or linear_regression, xgboost_model
+
+random_forest_results = evaluate(random_forest.load(), load_test())
+```
+
+`compare({...})` from `hub.evaluate` puts several results in one table, and `predictors()` from
+`training.linear_regression` loads all three saved models at once.
+
+`train(train_items)` / `load()` in each script train and save / load just the model.
+
