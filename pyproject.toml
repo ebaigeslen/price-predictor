@@ -15,7 +15,9 @@ dependencies = [
     "python-dotenv>=1.2.5",
     "requests>=2.34.2",
     "scikit-learn>=1.10.0",
+    "torch>=2.16.0",
     "tqdm>=4.70.2",
+    "transformers>=5.27.1",
     "xgboost>=3.5.0",
 ]
 
@@ -31,4 +33,4 @@ dev = [
 ]
 
 [tool.uv.build-backend]
-module-name = ["app", "data_curation", "data_preprocess", "hub", "training"]
+module-name = ["app", "data_curation", "data_finetune", "data_preprocess", "hub", "training"]

@@ -31,3 +31,6 @@ src/training/**/saved/
 CLAUDE.md
 CLAUDE.local.md
 .claude/
+
+# Fine-tuning prompts (data_finetune.prepare.build)
+src/data_finetune/output/
