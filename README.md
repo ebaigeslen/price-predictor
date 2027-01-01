@@ -425,7 +425,7 @@ Each family has its own folder under `src/training/`, with one script per algori
 | Folder | Algorithms | Features |
 |---|---|---|
 | `training/linear_regression/` | Linear Regression, Random Forest, XGBoost (scikit-learn, xgboost) | bag of words of `text`: the 2,000 most common words and word pairs |
-| `training/neural_network/` | next | |
+| `training/neural_network/` | Vanilla neural network (8 linear layers), deep neural network (8 residual blocks of 512 neurons, dropout) (PyTorch) | bag of words of `text`: 5,000 hashed columns |
 
 Every trained model is a **predictor**: `model(item) -> price in dollars`. The shared evaluator in
 `src/hub/evaluate.py` scores any predictor the same way:
@@ -439,8 +439,9 @@ compare({"Linear Regression": m1, "Random Forest": m2, "XGBoost": m3})   # one t
 ```
 
 Points are green when the prediction is within $40 or 20% of the true price, orange within $80 or 40%, red
-otherwise; `hits` is the share of green points. The models train on `log(1 + price)` (prices range from
-$0.50 to $999), and predictions are turned back into dollars.
+otherwise; `hits` is the share of green points. The linear regression family trains on `log(1 + price)` (prices range from
+$0.50 to $999), and predictions are turned back into dollars. The vanilla
+neural network trains on the price in dollars directly, the deep one on the normalised log price.
 
 **Train:** each algorithm is one script that trains, predicts and ends with the evaluation results:
 
@@ -449,6 +450,8 @@ $0.50 to $999), and predictions are turned back into dollars.
 | Linear Regression | `training/linear_regression/linear_regression.py` | `python -m training.linear_regression.linear_regression` |
 | Random Forest | `training/linear_regression/random_forest.py` | `python -m training.linear_regression.random_forest` |
 | XGBoost | `training/linear_regression/xgboost_model.py` | `python -m training.linear_regression.xgboost_model` |
+| Vanilla Neural Network | `training/neural_network/vanilla_neural_network.py` | `python -m training.neural_network.vanilla_neural_network` |
+| Deep Neural Network | `training/neural_network/deep_neural_network.py` | `python -m training.neural_network.deep_neural_network` |
 
 Each script prints the model input (`text`) and target (`price`), trains and saves the model
 (`saved/<name>.joblib`), shows what the bag of words sees and what the model learned (word weights or
@@ -457,7 +460,7 @@ From a notebook, `run()` in a script does the same and returns the metrics. The 
 (`training/data.py`) and the bag of words (`bag_of_words.py`, `config.py`); each keeps its own settings
 (`PARAMS`) in its script.
 
-**Evaluate from main:** the last three cells of `src/app/main.ipynb` show each algorithm's evaluation graph
+**Evaluate from main:** five cells of of `src/app/main.ipynb` show each algorithm's evaluation graph
 separately, from its saved model. Each cell runs on its own:
 
 ```python
@@ -473,3 +476,26 @@ random_forest_results = evaluate(random_forest.load(), load_test())
 
 `train(train_items)` / `load()` in each script train and save / load just the model.
 
+
+## 13. Fine-tuning data (QLoRA, Llama 3.2 3B)
+
+`src/data_finetune/prepare.py` turns the pre-processed summaries into prompt / completion pairs for fine-tuning
+`meta-llama/Llama-3.2-3B`. Data only, no training. Needs `HF_TOKEN` in `.env` with access to the gated model.
+
+| Field | Value |
+|---|---|
+| `prompt` | `What does this cost to the nearest dollar?`, blank line, the summary, blank line, `Price is $` |
+| `completion` | the price only: rounded to the nearest dollar for train and validation (`"20.00"`), the real price for test (`"19.95"`) |
+
+```python
+from data_finetune import prepare
+
+counts = prepare.count_tokens()           # tokens per summary (Llama tokenizer): histogram, average, max
+prepare.cutoff_report(counts, CUTOFF)     # % of summaries a cutoff would shorten + a suggestion (~5% cut)
+prepare.build(CUTOFF)                     # prompts, price-leak check, examples, total-token plot -> data_finetune/output/
+prepare.publish()                         # push prompt + completion (3 splits) to <user>/amazon-price-predictor-finetune
+```
+
+Summaries average 70 tokens (max 111); the suggested cutoff of 85 shortens about 5% of them, and prompt + completion
+stay under 103 tokens. No prompt contains its item's price: any mention is removed and the build fails if one remains.
+`HF_FINETUNE_REPO=user/name` in `.env` changes the target repo.
