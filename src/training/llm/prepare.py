@@ -1,14 +1,14 @@
 """Prepare the pre-processed summaries for QLoRA fine-tuning of meta-llama/Llama-3.2-3B. Data only, no training.
 
 Input:  data_preprocess/output/{train,validation,test}.jsonl (the LLM summary is each item's "text").
-Output: data_finetune/output/{train,validation,test}.jsonl with only two fields:
+Output: training/llm/output/{train,validation,test}.jsonl with only two fields:
 
     prompt:      "What does this cost to the nearest dollar?\\n\\n<summary>\\n\\nPrice is $"
     completion:  "90.00"   (train / validation: rounded to the nearest dollar; test: the real price, e.g. "89.99")
 
 Steps, one notebook cell each:
 
-    from data_finetune import prepare
+    from training.llm import prepare
 
     counts = prepare.count_tokens()           # 1. tokens per summary: histogram, average, maximum
     prepare.cutoff_report(counts, CUTOFF)     # 2. % of items a CUTOFF would shorten + a suggestion (~5% cut)
@@ -175,7 +175,7 @@ def to_record(item: dict, split: str, cutoff: int) -> tuple[dict, bool]:
 
 def build(cutoff: int, items: dict[str, list[dict]] | None = None, save: bool = True) -> dict[str, list[dict]]:
     """Prompt / completion for every item, checked for price leaks, with one example per split and the
-    total-token plot. Saves to data_finetune/output/ (publish reads it from there)."""
+    total-token plot. Saves to training/llm/output/ (publish reads it from there)."""
     items = items or load_items()
     records = {}
     for s in SPLITS:

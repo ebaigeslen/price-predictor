@@ -479,7 +479,7 @@ random_forest_results = evaluate(random_forest.load(), load_test())
 
 ## 13. Fine-tuning data (QLoRA, Llama 3.2 3B)
 
-`src/data_finetune/prepare.py` turns the pre-processed summaries into prompt / completion pairs for fine-tuning
+`src/training/llm/prepare.py` turns the pre-processed summaries into prompt / completion pairs for fine-tuning
 `meta-llama/Llama-3.2-3B`. Data only, no training. Needs `HF_TOKEN` in `.env` with access to the gated model.
 
 | Field | Value |
@@ -488,14 +488,26 @@ random_forest_results = evaluate(random_forest.load(), load_test())
 | `completion` | the price only: rounded to the nearest dollar for train and validation (`"20.00"`), the real price for test (`"19.95"`) |
 
 ```python
-from data_finetune import prepare
+from training.llm import prepare
 
 counts = prepare.count_tokens()           # tokens per summary (Llama tokenizer): histogram, average, max
 prepare.cutoff_report(counts, CUTOFF)     # % of summaries a cutoff would shorten + a suggestion (~5% cut)
-prepare.build(CUTOFF)                     # prompts, price-leak check, examples, total-token plot -> data_finetune/output/
+prepare.build(CUTOFF)                     # prompts, price-leak check, examples, total-token plot -> training/llm/output/
 prepare.publish()                         # push prompt + completion (3 splits) to <user>/amazon-price-predictor-finetune
 ```
 
 Summaries average 70 tokens (max 111); the suggested cutoff of 85 shortens about 5% of them, and prompt + completion
 stay under 103 tokens. No prompt contains its item's price: any mention is removed and the build fails if one remains.
 `HF_FINETUNE_REPO=user/name` in `.env` changes the target repo.
+
+
+## 14. Fine-tuning (QLoRA on free Google Colab)
+
+`src/training/llm/qlora_colab.ipynb` fine-tunes `meta-llama/Llama-3.2-3B` on the prompts of section 13, publishes the
+LoRA adapter and evaluates it on the test split with `hub.evaluate`. It runs on a Colab T4 GPU and needs the Colab
+secret `HF_TOKEN` (a WRITE token with access to the gated model).
+
+- 4-bit NF4 with double quantization; LoRA r=16, alpha=32, attention layers; 3 epochs, batch 32, max length 128
+- Validation every 250 steps on 1,000 fixed items: the lowest loss is kept, training stops after 4 checks without improvement
+- Checkpoints go to a private Hub repo: after a disconnect, run the notebook again from the top to continue
+- `hub/publish_model.py` pushes the adapter to `<user>/Llama-3.2-3B-amazon-price-predictor` (private)
